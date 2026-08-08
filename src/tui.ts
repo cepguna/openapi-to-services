@@ -69,15 +69,49 @@ async function addNewProject(manager: ProfileManager) {
       default: true 
     });
 
+    const servicesPath = await input({
+      message: 'Enter output path for services',
+      default: './src/services-generated',
+      transformer: (val) => val.trim().replace(/^["']|["']$/g, '')
+    });
+
+    const generateTypes = await confirm({
+      message: 'Generate query types?',
+      default: true
+    });
+
+    let typesPath: string | undefined;
+    if (generateTypes) {
+      typesPath = await input({
+        message: 'Enter output path for types',
+        default: './src/types',
+        transformer: (val) => val.trim().replace(/^["']|["']$/g, '')
+      });
+    }
+
+    const generateConfig = await confirm({
+      message: 'Generate service config?',
+      default: true
+    });
+
+    let configPath: string | undefined;
+    if (generateConfig) {
+      configPath = await input({
+        message: 'Enter output path for config',
+        default: './src/config',
+        transformer: (val) => val.trim().replace(/^["']|["']$/g, '')
+      });
+    }
+
     const profile: ProjectProfile = {
       id: uuidv4(),
       name: name.trim(),
       openapiUrl: openapiUrl.trim().replace(/^["']|["']$/g, ''),
       projectRoot: projectRoot.trim().replace(/^["']|["']$/g, ''),
       outputPaths: {
-        services: './src/services-generated',
-        types: './src/types',
-        config: './src/config'
+        services: servicesPath,
+        ...(typesPath ? { types: typesPath } : {}),
+        ...(configPath ? { config: configPath } : {})
       },
       settings: {
         stripPrefix: stripPrefix.trim(),

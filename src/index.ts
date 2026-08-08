@@ -44,8 +44,8 @@ export interface ProjectProfile {
   projectRoot: string;
   outputPaths: {
     services: string;
-    types: string;
-    config: string;
+    types?: string;
+    config?: string;
   };
   settings: {
     stripPrefix: string;
@@ -67,8 +67,6 @@ export async function generateFilesFromOpenapi(
    */
   const root = path.resolve(profile.projectRoot);
   const outputDir = path.resolve(root, profile.outputPaths.services);
-  const outputDirTypes = path.resolve(root, profile.outputPaths.types);
-  const outputConfigJson = path.resolve(root, profile.outputPaths.config);
   const stripPrefix = profile.settings.stripPrefix;
 
   const data = await parseOpenApiData(openapiData);
@@ -108,10 +106,16 @@ export async function generateFilesFromOpenapi(
   const { tagGroups, tagReferences } = groupPathsByTag(data, resolveRef);
 
   // Generate query types
-  await generateQueryTypes(tagGroups, outputDirTypes, generateFunctionName);
+  if (profile.outputPaths.types) {
+    const outputDirTypes = path.resolve(root, profile.outputPaths.types);
+    await generateQueryTypes(tagGroups, outputDirTypes, generateFunctionName);
+  }
 
   // Generate service config
-  await generateServiceConfig(tagGroups, outputConfigJson, generateFunctionName);
+  if (profile.outputPaths.config) {
+    const outputConfigJson = path.resolve(root, profile.outputPaths.config);
+    await generateServiceConfig(tagGroups, outputConfigJson, generateFunctionName);
+  }
 
   // Generate files for each tag
   await generateTagFiles(
