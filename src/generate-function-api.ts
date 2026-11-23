@@ -17,6 +17,7 @@ export function generateFunctionApi(
   parameters: Parameter[] | null,
   stripPrefix: string = '/api/v1/',
   responseKind: ResponseKind = 'json',
+  isMultipart: boolean = false,
 ): string {
   /**
    * Generates TypeScript API function code for a given HTTP method.
@@ -29,6 +30,7 @@ export function generateFunctionApi(
    * @param parameters - Query or path parameters
    * @param stripPrefix - Prefix to strip from the URL
    * @param responseKind - Coarse response kind used to emit `responseType` for binary payloads
+   * @param isMultipart - Whether the operation's request body is `multipart/form-data`
    * @returns Generated TypeScript function code
    */
   const endpoint = url.replace(stripPrefix, '').replace('_', '-');
@@ -114,6 +116,16 @@ const ${summary} = async (${[dynamicParams, queryParamTypes].filter(Boolean).joi
 };
 `;
     case 'post':
+      if (isMultipart) {
+        return `
+const ${summary} = async (${[dynamicParams, `body: ${dynamicType}`].filter(Boolean).join(', ')}) => {
+  return ApiHelper.upload<${dynamicType}, ${resolvedResponseType}>({
+    source: \`${dynamicPath}\`,
+    body,
+  });
+};
+`;
+      }
       return `
 const ${summary} = async (${[dynamicParams, `body: ${dynamicType}`].filter(Boolean).join(', ')}) => {
   return ApiHelper.create<${dynamicType}, ${resolvedResponseType}>({

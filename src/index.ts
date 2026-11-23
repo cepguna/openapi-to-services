@@ -36,6 +36,7 @@ interface PathInfo {
   request_type: string;
   summary: string;
   parameters?: any[];
+  multipart?: boolean;
 }
 
 interface ServiceConfig {
@@ -202,6 +203,10 @@ function groupPathsByTag(data: OpenApiData, resolveRef: (ref: string) => any) {
       const responseRefs = collectRefs(jsonResponseSchema);
       responseRefs.forEach((ref) => tagReferences[tag].add(ref));
 
+      const requestContentTypes = Object.keys(methodData?.requestBody?.content ?? {});
+      const isMultipart =
+        requestContentTypes.includes('multipart/form-data') && !requestContentTypes.includes('application/json');
+
       // Collect all $ref from request body schema across content types
       const contentTypes = ['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'];
       let requestRef: string | undefined;
@@ -232,6 +237,7 @@ function groupPathsByTag(data: OpenApiData, resolveRef: (ref: string) => any) {
         request_type: requestRef || '',
         summary: methodData.summary || `${method} ${pathKey}`,
         parameters: methodData.parameters,
+        multipart: isMultipart,
       };
 
       tagGroups[tag].push(pathInfo);
@@ -382,6 +388,7 @@ ${importType}${paths
       path.parameters,
       stripPrefix,
       path.response_kind,
+      path.multipart,
     ),
   )
   .join('')}
