@@ -1,4 +1,4 @@
-import { type ResponseKind, toTypeScriptType } from './utils';
+import { type ResponseKind, toPropertyKey, toSafeIdentifier, toTypeScriptType } from './utils';
 
 interface Parameter {
   name: string;
@@ -35,7 +35,7 @@ export function generateFunctionApi(
   const dynamicSegments = endpoint
     .split('/')
     .filter((segment) => segment.startsWith('{') && segment.endsWith('}'))
-    .map((segment) => segment.replace(/[{}]/g, '').replaceAll('-', '_'));
+    .map((segment) => toSafeIdentifier(segment.replace(/[{}]/g, '')));
 
   const dynamicParams = dynamicSegments.length > 0 ? `${dynamicSegments.join(': string, ')}: string` : '';
 
@@ -43,7 +43,7 @@ export function generateFunctionApi(
     .split('/')
     .map((segment) =>
       segment.startsWith('{') && segment.endsWith('}')
-        ? `$\{${segment.replace(/[{-}]/g, '').replace('-', '_')}}`
+        ? `$\{${toSafeIdentifier(segment.replace(/[{}]/g, ''))}}`
         : segment,
     )
     .join('/');
@@ -51,7 +51,7 @@ export function generateFunctionApi(
   const queryParams = (parameters || [])
     .filter((param) => param.in === 'query')
     .map((param) => ({
-      name: param.name,
+      name: toPropertyKey(param.name),
       type: toTypeScriptType(param.schema),
       optional: !param.required,
     }));

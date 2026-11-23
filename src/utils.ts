@@ -109,27 +109,35 @@ export function isImportableTypeName(type: string): boolean {
 
 export function toCamelCase(text: string): string {
   /**
-   * Transforms a given text into camel case.
+   * Transforms a given text into camel case, stripping any characters that are
+   * not valid in a JS/TS identifier (parentheses, dots, slashes, etc.).
    * @param text - The input text to transform
    * @returns The transformed text in camel case
    */
-  const words = text.replace(/[-_]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = text
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   if (!words.length) return '';
-  return `${words[0]}${words
+  const camel = `${words[0]}${words
     .slice(1)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join('')}`;
+  // Identifiers cannot start with a digit.
+  return /^[0-9]/.test(camel) ? `_${camel}` : camel;
 }
 
 export function toKebabCase(text: string): string {
   /**
-   * Transforms a given text into kebab case.
+   * Transforms a given text into kebab case, safe to use as a file/folder name.
    * @param text - The input text to transform
    * @returns The transformed text in kebab case
    */
   const words = text
-    .replace(/([a-z])([A-Z])/g, '$1 $2') // Split camelCase or PascalCase
-    .replace(/[_\s]+/g, ' ') // Replace underscores or spaces
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2') // Split camelCase or PascalCase
+    .replace(/[^a-zA-Z0-9]+/g, ' ') // Replace any other separator/punctuation
+    .trim()
     .split(/\s+/)
     .filter(Boolean);
   return words.map((word) => word.toLowerCase()).join('-');
@@ -137,13 +145,37 @@ export function toKebabCase(text: string): string {
 
 export function toPascalCase(text: string): string {
   /**
-   * Converts a given string to Pascal Case.
+   * Converts a given string to Pascal Case, stripping invalid identifier characters.
    * @param text - The input string to convert
    * @returns The PascalCase formatted string
    */
-  const words = text.split(/[_\-\s]+/).filter(Boolean);
-  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
+  const words = text
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const pascal = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
+  return /^[0-9]/.test(pascal) ? `_${pascal}` : pascal;
 }
+
+/**
+ * Converts an arbitrary OpenAPI name into a safe JS/TS identifier while keeping
+ * snake_case intact (used for path parameters such as `taxonomy_id`).
+ */
+export function toSafeIdentifier(name: string): string {
+  const cleaned = name.replace(/[^a-zA-Z0-9_$]/g, '_');
+  return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
+}
+
+/**
+ * Returns a valid object type key. Non-identifier keys are quoted so names like
+ * `filter[name]` or `condition[]` remain valid TypeScript.
+ */
+export function toPropertyKey(name: string): string {
+  if (/^[A-Za-z_$][\w$]*$/.test(name)) return name;
+  return `'${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
+
 
 export async function fetchOpenapiSchema(endpointUrl: string): Promise<any> {
   /**

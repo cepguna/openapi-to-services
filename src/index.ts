@@ -103,10 +103,15 @@ export async function generateFilesFromOpenapi(
     return schema;
   };
 
-  const generateFunctionName = (summary: string): string =>
-    toCamelCase(
-      summary.toLowerCase().replace('request', '').replace('endpoint', '').replace('fetch', 'get').replace(' ', '_'),
-    );
+  const generateFunctionName = (summary: string): string => {
+    const normalized = summary
+      .toLowerCase()
+      .replace(/\brequest\b/g, '')
+      .replace(/\bendpoint\b/g, '')
+      .replace(/\bfetch\b/g, 'get');
+    // Fall back to a stable name when the summary contains no usable characters.
+    return toCamelCase(normalized) || 'endpoint';
+  };
 
   // Group paths by tag and collect references
   const { tagGroups, tagReferences } = groupPathsByTag(data, resolveRef);
