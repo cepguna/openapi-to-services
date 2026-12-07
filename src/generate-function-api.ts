@@ -18,6 +18,7 @@ export function generateFunctionApi(
   stripPrefix: string = '/api/v1/',
   responseKind: ResponseKind = 'json',
   isMultipart: boolean = false,
+  hasRequestBody: boolean = true,
 ): string {
   /**
    * Generates TypeScript API function code for a given HTTP method.
@@ -116,6 +117,16 @@ const ${summary} = async (${[dynamicParams, queryParamTypes].filter(Boolean).joi
 };
 `;
     case 'post':
+      if (!hasRequestBody) {
+        return `
+const ${summary} = async (${dynamicParams}) => {
+  return ApiHelper.create<undefined, ${resolvedResponseType}>({
+    source: \`${dynamicPath}\`,
+    body: undefined,
+  });
+};
+`;
+      }
       if (isMultipart) {
         return `
 const ${summary} = async (${[dynamicParams, `body: ${dynamicType}`].filter(Boolean).join(', ')}) => {
@@ -152,14 +163,18 @@ const ${summary} = async (${[dynamicParams, `body: ${dynamicType}`].filter(Boole
   });
 };
 `;
-    case 'delete':
+    case 'delete': {
+      const deleteArgs = [dynamicParams, queryParamTypes ? `params: { ${queryParamTypes} }` : '']
+        .filter(Boolean)
+        .join(', ');
       return `
-const ${summary} = async (${dynamicParams}) => {
+const ${summary} = async (${deleteArgs}) => {
   return ApiHelper.delete<any>({
-    source: \`${dynamicPath}\`,
+    source: \`${dynamicPath}\`,${buildOptions(Boolean(queryParamTypes))}
   });
 };
 `;
+    }
     default:
       return '';
   }

@@ -30,6 +30,7 @@ export function generateHookFunctionApi(
   parameters: Parameter[] | null,
   dtoCode: DtoCode,
   responseKind: ResponseKind = 'json',
+  hasRequestBody: boolean = true,
 ): string {
   /**
    * Generates TypeScript React hook function code for an API operation.
@@ -166,6 +167,16 @@ export const ${summary} = (${queryParamTypes ? `query: { ${queryParamTypes} }, `
   return { ...response, ${returnKey}: ${returnValue} ?? ${defaultReturnValue} };
 };
 `;
+  } else if (method === 'post' && !hasRequestBody) {
+    const params = dynamicSegments.join(', ');
+    hookFunction += `
+export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?: TMutationOptions) => {
+  return useAppMutation(
+    () => ${fnName}(${params}),
+    { toastError: "failed/submit", toastSuccess: "success/submit", ...options  }
+  );
+};
+`;
   } else if (method === 'post' && dynamicSegments.length > 0) {
     const params = dynamicSegments.length > 0 ? dynamicSegments.map((param) => `${param}`).join(', ') : '';
     const templateValue = dynamicSegments.length > 0 ? `(${params}, value)` : '(value)';
@@ -202,10 +213,14 @@ export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?:
 `;
   } else if (method === 'delete') {
     const params = dynamicSegments.join(', ');
+    const callArgs = [params, queryParamTypes ? 'query' : ''].filter(Boolean).join(', ');
+    const hookArgs = [dynamicParams, queryParamTypes ? `query: { ${queryParamTypes} }` : '', 'options?: TMutationOptions']
+      .filter(Boolean)
+      .join(', ');
     hookFunction += `
-export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?: TMutationOptions) => {
+export const ${summary} = (${hookArgs}) => {
   return useAppMutation(
-    () => ${fnName}(${params}),
+    () => ${fnName}(${callArgs}),
     { toastError: "failed/delete", toastSuccess: "success/delete", ...options  }
   );
 };

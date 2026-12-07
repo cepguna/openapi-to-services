@@ -37,6 +37,7 @@ interface PathInfo {
   summary: string;
   parameters?: any[];
   multipart?: boolean;
+  has_body?: boolean;
 }
 
 interface ServiceConfig {
@@ -238,6 +239,7 @@ function groupPathsByTag(data: OpenApiData, resolveRef: (ref: string) => any) {
         summary: methodData.summary || `${method} ${pathKey}`,
         parameters: methodData.parameters,
         multipart: isMultipart,
+        has_body: Boolean(methodData?.requestBody),
       };
 
       tagGroups[tag].push(pathInfo);
@@ -389,6 +391,7 @@ ${importType}${paths
       stripPrefix,
       path.response_kind,
       path.multipart,
+      path.has_body,
     ),
   )
   .join('')}
@@ -684,6 +687,7 @@ ${importType}${paths
       path.parameters,
       dtoCode,
       path.response_kind,
+      path.has_body,
     );
   })
   .join('')}
