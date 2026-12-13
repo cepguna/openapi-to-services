@@ -1,8 +1,16 @@
-import { toCamelCase, toKebabCase, toPascalCase } from './utils';
+import {
+  toCamelCase,
+  toKebabCase,
+  toPascalCase,
+  toPropertyKey,
+  toSafeIdentifier,
+  type ResponseKind,
+  toTypeScriptType,
+} from './utils';
 
 interface Parameter {
   name: string;
-  schema: { type: string };
+  schema: { type: string; enum?: any[]; format?: string; items?: any };
   in?: string;
   required?: boolean;
 }
@@ -21,6 +29,8 @@ export function generateHookFunctionApi(
   fnName: string,
   parameters: Parameter[] | null,
   dtoCode: DtoCode,
+  responseKind: ResponseKind = 'json',
+  hasRequestBody: boolean = true,
 ): string {
   /**
    * Generates TypeScript React hook function code for an API operation.
@@ -33,21 +43,23 @@ export function generateHookFunctionApi(
    * @param fnName - API function name to call
    * @param parameters - Query or path parameters
    * @param dtoCode - DTO properties for select hooks
+   * @param responseKind - Coarse response kind; non-JSON payloads are returned as-is
    * @returns Generated TypeScript hook function code
    */
   const params = parameters || [];
+  const isRawResponse = responseKind !== 'json';
   const dynamicSegments = url
     .split('/')
     .filter((segment) => segment.startsWith('{') && segment.endsWith('}'))
-    .map((segment) => segment.replace(/[{}]/g, ''));
+    .map((segment) => toSafeIdentifier(segment.replace(/[{}]/g, '')));
 
   const dynamicParams = dynamicSegments.length > 0 ? `${dynamicSegments.join(': string, ')}: string` : '';
 
   const queryParams = params
     .filter((param) => param.in === 'query')
     .map((param) => ({
-      name: param.name,
-      type: param.schema.type === 'integer' ? 'number' : param.schema.type,
+      name: toPropertyKey(param.name),
+      type: toTypeScriptType(param.schema),
       optional: !param.required,
     }));
 
@@ -63,7 +75,7 @@ export function generateHookFunctionApi(
 
   let hookFunction = '';
   console.log('summar', summary);
-  if (method === 'get' && summary.toLowerCase().includes('all')) {
+  if (responseKind === 'json' && method === 'get' && summary.toLowerCase().includes('all')) {
     hookFunction += `
 export const ${useSelectName} = (${
       queryParamTypes ? `query: { ${queryParamTypes} }, ` : ''
@@ -110,8 +122,9 @@ export const ${summary} = (${queryParamTypes ? `query: { ${queryParamTypes} }, `
   else if (method === 'get' && dynamicSegments.length > 0) {
     const params = dynamicSegments.join(', ');
     const paramsBoolean = dynamicSegments.map((param) => `Boolean(${param})`).join(' && ');
-    const isList = responseType.toLowerCase().includes('list') || summary.toLowerCase().includes('list');
-    const returnKey = isList ? `list${capitalTag}` : `detail${capitalTag}`;
+    const isList = !isRawResponse && (responseType.toLowerCase().includes('list') || summary.toLowerCase().includes('list'));
+    const returnKey = isRawResponse ? `data${capitalTag}` : isList ? `list${capitalTag}` : `detail${capitalTag}`;
+    const returnValue = isRawResponse ? 'response?.data' : 'response?.data?.data';
     const defaultReturnValue = isList ? '[]' : 'undefined';
 
     if (queryParamTypes) {
@@ -122,7 +135,7 @@ export const ${summary} = (${dynamicParams}, query: { ${queryParamTypes} }, opti
     () => ${fnName}(${params}, query),
     { enabled: ${paramsBoolean}, ...options  }
   );
-  return { ...response, ${returnKey}: response?.data?.data ?? ${defaultReturnValue} };
+  return { ...response, ${returnKey}: ${returnValue} ?? ${defaultReturnValue} };
 };
 `;
     } else {
@@ -133,14 +146,15 @@ export const ${summary} = (${dynamicParams}, options?: TQueryOptions) => {
     () => ${fnName}(${params}),
     { enabled: ${paramsBoolean}, ...options  }
   );
-  return { ...response, ${returnKey}: response?.data?.data ?? ${defaultReturnValue} };
+  return { ...response, ${returnKey}: ${returnValue} ?? ${defaultReturnValue} };
 };
 `;
     }
   } 
   else if (method === 'get') {
-    const isList = responseType.toLowerCase().includes('list') || summary.toLowerCase().includes('list');
-    const returnKey = isList ? `list${capitalTag}` : `detail${capitalTag}`;
+    const isList = !isRawResponse && (responseType.toLowerCase().includes('list') || summary.toLowerCase().includes('list'));
+    const returnKey = isRawResponse ? `data${capitalTag}` : isList ? `list${capitalTag}` : `detail${capitalTag}`;
+    const returnValue = isRawResponse ? 'response?.data' : 'response?.data?.data';
     const defaultReturnValue = isList ? '[]' : 'undefined';
 
     hookFunction += `
@@ -150,7 +164,17 @@ export const ${summary} = (${queryParamTypes ? `query: { ${queryParamTypes} }, `
     () => ${fnName}(${isQueryExists}),
     options
   );
-  return { ...response, ${returnKey}: response?.data?.data ?? ${defaultReturnValue} };
+  return { ...response, ${returnKey}: ${returnValue} ?? ${defaultReturnValue} };
+};
+`;
+  } else if (method === 'post' && !hasRequestBody) {
+    const params = dynamicSegments.join(', ');
+    hookFunction += `
+export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?: TMutationOptions) => {
+  return useAppMutation(
+    () => ${fnName}(${params}),
+    { toastError: "failed/submit", toastSuccess: "success/submit", ...options  }
+  );
 };
 `;
   } else if (method === 'post' && dynamicSegments.length > 0) {
@@ -189,10 +213,14 @@ export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?:
 `;
   } else if (method === 'delete') {
     const params = dynamicSegments.join(', ');
+    const callArgs = [params, queryParamTypes ? 'query' : ''].filter(Boolean).join(', ');
+    const hookArgs = [dynamicParams, queryParamTypes ? `query: { ${queryParamTypes} }` : '', 'options?: TMutationOptions']
+      .filter(Boolean)
+      .join(', ');
     hookFunction += `
-export const ${summary} = (${dynamicParams ? `${dynamicParams}, ` : ''}options?: TMutationOptions) => {
+export const ${summary} = (${hookArgs}) => {
   return useAppMutation(
-    () => ${fnName}(${params}),
+    () => ${fnName}(${callArgs}),
     { toastError: "failed/delete", toastSuccess: "success/delete", ...options  }
   );
 };

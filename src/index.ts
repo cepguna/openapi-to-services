@@ -6,10 +6,15 @@ import {
   fetchOpenapiSchema,
   extractText,
   collectRefs,
+  classifyContentType,
+  responseKindToTsType,
+  toTypeScriptType,
+  isImportableTypeName,
   REPLACE_RESPONSE_LIST,
   REPLACE_RESPONSE_DETAIL,
   REPLACE_RESPONSE_UPDATE,
   REPLACE_RESPONSE_CREATE,
+  type ResponseKind,
 } from './utils';
 import { generateHookFunctionApi } from './generate-hook-api';
 import { generateFunctionApi } from './generate-function-api';
@@ -27,9 +32,12 @@ interface PathInfo {
   url: string;
   operation_id: string;
   response_type: string;
+  response_kind: ResponseKind;
   request_type: string;
   summary: string;
   parameters?: any[];
+  multipart?: boolean;
+  has_body?: boolean;
 }
 
 interface ServiceConfig {
@@ -97,10 +105,15 @@ export async function generateFilesFromOpenapi(
     return schema;
   };
 
-  const generateFunctionName = (summary: string): string =>
-    toCamelCase(
-      summary.toLowerCase().replace('request', '').replace('endpoint', '').replace('fetch', 'get').replace(' ', '_'),
-    );
+  const generateFunctionName = (summary: string): string => {
+    const normalized = summary
+      .toLowerCase()
+      .replace(/\brequest\b/g, '')
+      .replace(/\bendpoint\b/g, '')
+      .replace(/\bfetch\b/g, 'get');
+    // Fall back to a stable name when the summary contains no usable characters.
+    return toCamelCase(normalized) || 'endpoint';
+  };
 
   // Group paths by tag and collect references
   const { tagGroups, tagReferences } = groupPathsByTag(data, resolveRef);
@@ -165,11 +178,35 @@ function groupPathsByTag(data: OpenApiData, resolveRef: (ref: string) => any) {
       tagGroups[tag] = tagGroups[tag] ?? [];
       tagReferences[tag] = tagReferences[tag] ?? new Set();
 
-      // Collect all $ref from response schema
+      // Collect all $ref from response schema and detect the response content kind
       const responseStatus = method === 'post' ? '201' : method === 'delete' ? '204' : '200';
-      const responseSchema = methodData?.responses?.[responseStatus]?.content?.['application/json']?.schema ?? {};
-      const responseRefs = collectRefs(responseSchema);
+      const responses = methodData?.responses ?? {};
+      const response =
+        responses[responseStatus] ?? responses['200'] ?? responses['201'] ?? responses['2XX'] ?? responses.default ?? {};
+      const responseContent: Record<string, any> = response?.content ?? {};
+      const responseContentTypes = Object.keys(responseContent);
+      const responseKinds = responseContentTypes.map((contentType) =>
+        classifyContentType(contentType, responseContent[contentType]?.schema),
+      );
+      const responseKind: ResponseKind =
+        responseKinds.length === 0
+          ? 'none'
+          : responseKinds.includes('json')
+            ? 'json'
+            : responseKinds.includes('binary')
+              ? 'binary'
+              : 'text';
+
+      const jsonResponseSchema = responseContentTypes
+        .filter((contentType) => classifyContentType(contentType, responseContent[contentType]?.schema) === 'json')
+        .map((contentType) => responseContent[contentType]?.schema)
+        .find(Boolean);
+      const responseRefs = collectRefs(jsonResponseSchema);
       responseRefs.forEach((ref) => tagReferences[tag].add(ref));
+
+      const requestContentTypes = Object.keys(methodData?.requestBody?.content ?? {});
+      const isMultipart =
+        requestContentTypes.includes('multipart/form-data') && !requestContentTypes.includes('application/json');
 
       // Collect all $ref from request body schema across content types
       const contentTypes = ['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'];
@@ -185,14 +222,24 @@ function groupPathsByTag(data: OpenApiData, resolveRef: (ref: string) => any) {
         }
       }
 
+      const responseType =
+        responseKind === 'json'
+          ? responseRefs.length > 0
+            ? responseRefs[0].split('/').pop() || 'unknown'
+            : toTypeScriptType(jsonResponseSchema)
+          : responseKindToTsType(responseKind);
+
       const pathInfo: PathInfo = {
         method,
         url: pathKey,
         operation_id: methodData.operationId,
-        response_type: responseRefs.length > 0 ? responseRefs[0].split('/').pop() || '' : '',
+        response_type: responseType,
+        response_kind: responseKind,
         request_type: requestRef || '',
         summary: methodData.summary || `${method} ${pathKey}`,
         parameters: methodData.parameters,
+        multipart: isMultipart,
+        has_body: Boolean(methodData?.requestBody),
       };
 
       tagGroups[tag].push(pathInfo);
@@ -301,6 +348,22 @@ ${useHooks ? `export * from './use-${toKebabCase(tag)}';` : ''}
   }
 }
 
+function buildTypesImport(paths: PathInfo[]): string {
+  /** Builds the `import type { ... } from './types'` statement, skipping TS built-ins and inline types. */
+  const uniqueTypes = new Set<string>();
+  const types = paths
+    .flatMap((path) => [
+      path.request_type ? extractText(path.request_type).replace('_for_', '') : null,
+      path.response_type.replace('_for_', ''),
+    ])
+    .filter(
+      (type): type is string =>
+        Boolean(type) && isImportableTypeName(type) && !uniqueTypes.has(type) && Boolean(uniqueTypes.add(type)),
+    );
+
+  return types.length > 0 ? `import type {\n${types.map((type) => `  ${type}`).join(',\n')}\n} from './types';\n\n` : '';
+}
+
 async function generateTsFile(
   tag: string,
   paths: PathInfo[],
@@ -308,19 +371,7 @@ async function generateTsFile(
   generateFunctionName: (summary: string) => string,
   stripPrefix: string,
 ) {
-  const uniqueTypes = new Set<string>();
-  const importType = `import type {
-${paths
-  .flatMap((path) => [
-    path.request_type ? extractText(path.request_type).replace('_for_', '') : null,
-    path.response_type.replace('_for_', ''),
-  ])
-  .filter((type) => type && !uniqueTypes.has(type) && uniqueTypes.add(type))
-  .map((type) => `  ${type}`)
-  .join(',\n')}
-} from './types';
-
-`;
+  const importType = buildTypesImport(paths);
 
   const exportName = toPascalCase(`${tag}_service`);
   const uniqueFunctions = new Set<string>();
@@ -338,6 +389,9 @@ ${importType}${paths
       extractText(path.request_type).replace('_for_', ''),
       path.parameters,
       stripPrefix,
+      path.response_kind,
+      path.multipart,
+      path.has_body,
     ),
   )
   .join('')}
@@ -586,19 +640,7 @@ async function generateHookFile(
   generateFunctionName: (summary: string) => string,
 ) {
   const exportName = toPascalCase(`${tag}_service`);
-  const uniqueTypes = new Set<string>();
-  const importType = `import type {
-${paths
-  .flatMap((path) => [
-    path.request_type ? extractText(path.request_type).replace('_for_', '') : null,
-    path.response_type.replace('_for_', ''),
-  ])
-  .filter((type) => type && !uniqueTypes.has(type) && uniqueTypes.add(type))
-  .map((type) => `  ${type}`)
-  .join(',\n')}
-} from './types';
-
-`;
+  const importType = buildTypesImport(paths);
 
   const dtsContent = await fs.readFile(path.join(folderPath, 'types.d.ts'), {
     encoding: 'utf-8',
@@ -644,6 +686,8 @@ ${importType}${paths
       `${exportName}.${generateFunctionName(path.summary)}`,
       path.parameters,
       dtoCode,
+      path.response_kind,
+      path.has_body,
     );
   })
   .join('')}

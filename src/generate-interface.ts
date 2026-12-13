@@ -1,9 +1,82 @@
 import {
   extractText,
+  toPropertyKey,
   REPLACE_RESPONSE_DETAIL,
   REPLACE_RESPONSE_UPDATE,
   REPLACE_RESPONSE_CREATE,
 } from './utils';
+
+/**
+ * Renders a JSON schema as an inline TypeScript type expression.
+ * Handles unions (`anyOf`/`oneOf`), intersections (`allOf`), arrays, enums and
+ * nested objects without needing named interfaces.
+ */
+function schemaToTypeExpression(
+  schema: any,
+  level: number,
+  schemas: Record<string, any>,
+  currentString: string,
+): string {
+  const pad = '  '.repeat(level);
+  const childPad = '  '.repeat(level + 1);
+
+  if (!schema || Object.keys(schema).length === 0) return 'unknown';
+  if (schema.$ref) return schema.$ref.split('/').pop() || 'unknown';
+
+  if (schema.anyOf) {
+    return schema.anyOf
+      .map((item: any) => schemaToTypeExpression(item, level, schemas, currentString))
+      .join(' | ');
+  }
+  if (schema.oneOf) {
+    return schema.oneOf
+      .map((item: any) => schemaToTypeExpression(item, level, schemas, currentString))
+      .join(' | ');
+  }
+  if (schema.allOf) {
+    return schema.allOf
+      .map((item: any) => {
+        const type = schemaToTypeExpression(item, level, schemas, currentString);
+        return type.includes('|') ? `(${type})` : type;
+      })
+      .join(' & ');
+  }
+  if (schema.enum) {
+    return schema.enum.map((value: any) => (typeof value === 'string' ? `"${value}"` : String(value))).join(' | ');
+  }
+  if (schema.type === 'array') {
+    const itemsType = schemaToTypeExpression(schema.items ?? {}, level, schemas, currentString);
+    return itemsType.includes('|') || itemsType.includes('&') ? `(${itemsType})[]` : `${itemsType}[]`;
+  }
+  if ((schema.type === 'object' || schema.properties) && !schema.properties && schema.additionalProperties) {
+    const valueType =
+      schema.additionalProperties === true
+        ? 'unknown'
+        : schemaToTypeExpression(schema.additionalProperties, level + 1, schemas, currentString);
+    return `Record<string, ${valueType}>`;
+  }
+  if (schema.type === 'object' || schema.properties) {
+    const properties = schema.properties ?? {};
+    const required: string[] = schema.required ?? [];
+    const entries = Object.entries(properties) as [string, any][];
+    if (entries.length === 0) return 'Record<string, unknown>';
+
+    const lines = entries.map(([propName, propDetails]) => {
+      const optional = propDetails?.nullable || !required.includes(propName) ? '?' : '';
+      const propType = schemaToTypeExpression(propDetails, level + 1, schemas, currentString);
+      return `${childPad}${toPropertyKey(propName)}${optional}: ${propType};`;
+    });
+    return `{\n${lines.join('\n')}\n${pad}}`;
+  }
+  if (schema.type === 'integer' || schema.type === 'number') return 'number';
+  if (schema.type === 'boolean') return 'boolean';
+  if (schema.type === 'string') {
+    if (['date-time', 'partial-date-time'].includes(schema.format)) return 'Date';
+    if (schema.format === 'binary') return 'Blob';
+    return 'string';
+  }
+  return 'unknown';
+}
 
 export function jsonSchemaToTsInterface(
   name: string,
@@ -17,9 +90,30 @@ export function jsonSchemaToTsInterface(
   if (
     currentString.includes(`export interface ${interfaceName} `) ||
     currentString.includes(`export interface ${interfaceName}{\n`) ||
-    currentString.includes(`export interface ${interfaceName} {\n`)
+    currentString.includes(`export interface ${interfaceName} {\n`) ||
+    currentString.includes(`export type ${interfaceName} =`)
   ) {
     return '';
+  }
+
+  // Top-level unions/intersections must become type aliases, not interfaces.
+  const composition = schema.anyOf ? 'anyOf' : schema.oneOf ? 'oneOf' : schema.allOf ? 'allOf' : null;
+  if (composition && !schema.properties) {
+    if (composition === 'allOf') {
+      const intersection = schema.allOf
+        .map((item: any) => {
+          const type = schemaToTypeExpression(item, 0, schemas, currentString);
+          return type.includes('|') ? `(${type})` : type;
+        })
+        .join(' & ');
+      return `export type ${interfaceName} = ${intersection};\n`;
+    }
+
+    const variants: any[] = schema[composition];
+    const union = variants
+      .map((item: any) => schemaToTypeExpression(item, 1, schemas, currentString))
+      .join('\n  | ');
+    return `export type ${interfaceName} =\n  | ${union};\n`;
   }
 
   let tsInterface = `export interface ${interfaceName} {\n`;
